@@ -55,7 +55,13 @@ def main():
     parser.add_argument("--scale", choices=config.SCALES, default="dev")
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--out", type=Path, default=Path("data"))
+    parser.add_argument("--disable-pattern", action="append", default=[], choices=config.PATTERNS,
+                        help="switch off a planted pattern for this run (repeatable)")
     args = parser.parse_args()
+
+    # Per-run override of config.PATTERNS (the simulation reads it from there).
+    for name in args.disable_pattern:
+        config.PATTERNS[name]["enabled"] = False
 
     scale = config.SCALES[args.scale]
     out_dir = args.out / args.scale
@@ -85,6 +91,8 @@ def main():
         "seed": args.seed,
         "start_date": str(config.START_DATE),
         "n_days": scale["n_days"],
+        "patterns": {name: p["enabled"] for name, p in config.PATTERNS.items()},
+        "floor_changes": config.FLOOR_CHANGES,
         "dimensions": {name: len(df) for name, df in dims.items()},
         "raw": {
             table: {"total": sum(by_day.values()), "by_date": dict(sorted(by_day.items()))}

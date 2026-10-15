@@ -22,6 +22,17 @@ def rng_for(seed, step, day_index=None):
     return np.random.default_rng(key)
 
 
+def active_pattern(name):
+    """The pattern's settings if it is enabled in config.PATTERNS, else None."""
+    settings = config.PATTERNS[name]
+    return settings if settings["enabled"] else None
+
+
+def round_floor(value):
+    """Floors move in 0.05 steps, like a real price rule."""
+    return ((value / 0.05).round() * 0.05).round(2)
+
+
 def make_ids(prefix, day, n):
     """Readable, sortable IDs like auc_20260801_00000001."""
     numbers = pd.Series(np.arange(1, n + 1)).astype(str).str.zfill(8)
@@ -41,7 +52,7 @@ def ad_unit_traffic_weights(seed, ad_units):
     return weights / weights.sum()
 
 
-def simulate_requests(rng, ad_units, day, traffic_weights, requests_per_day):
+def simulate_requests(rng, ad_units, day_index, day, traffic_weights, requests_per_day):
     # Daily volume: base x weekend factor, with a little Poisson noise.
     weekend = config.WEEKEND_TRAFFIC_FACTOR if day.weekday() >= 5 else 1.0
     n = int(rng.poisson(requests_per_day * weekend))
@@ -54,6 +65,14 @@ def simulate_requests(rng, ad_units, day, traffic_weights, requests_per_day):
     request_ts = pd.Timestamp(day, tz="UTC") + pd.to_timedelta(millis, unit="ms")
 
     units = ad_units.iloc[unit_idx].reset_index(drop=True)
+
+    # The floor applied to each request: the ad unit's floor, unless a floor change is live.
+    floor = units["floor_cpm_usd"].copy()
+    for change in config.FLOOR_CHANGES:
+        if day_index >= change["from_day_index"]:
+            hit = units["ad_unit_id"] == change["ad_unit_id"]
+            floor[hit] = round_floor(floor[hit] * change["multiplier"])
+
     requests = pd.DataFrame({
         "request_ts": request_ts.astype("datetime64[ms, UTC]"),
         "publisher_id": units["publisher_id"],
@@ -61,7 +80,7 @@ def simulate_requests(rng, ad_units, day, traffic_weights, requests_per_day):
         "ad_size": units["ad_size"],
         "device_type": units["device_type"],
         "country": units["country"],
-        "floor_cpm_usd": units["floor_cpm_usd"],
+        "floor_cpm_usd": floor,
     })
     # IDs follow time order, so auction IDs sort chronologically.
     requests = requests.sort_values("request_ts", kind="stable").reset_index(drop=True)
@@ -101,7 +120,24 @@ def simulate_bids(rng, dims, day, requests):
               * req["device_type"].map(config.BID_BY_DEVICE)
               * req["country"].map(config.BID_BY_COUNTRY)
               * bids["bid_multiplier"])
-    bids["bid_price_cpm"] = (median * rng.lognormal(0, config.BID_PRICE_SIGMA, size=n)).round(4)
+    sigma = np.full(n, config.BID_PRICE_SIGMA)
+
+    # Pattern: one DSP systematically bids above what it needs to win.
+    pattern = active_pattern("overbidding_dsp")
+    if pattern:
+        median = median * np.where(bids["dsp_id"] == pattern["dsp_id"], pattern["bid_factor"], 1.0)
+
+    # Pattern: narrow demand just above the ad unit's original floor.
+    # Applied last so it replaces every other driver (incl. the overbidding DSP)
+    # and the two patterns stay independent.
+    pattern = active_pattern("floor_sensitive_ad_unit")
+    if pattern:
+        hit = (req["ad_unit_id"] == pattern["ad_unit_id"]).to_numpy()
+        original_floor = dims["ad_units"].set_index("ad_unit_id").loc[pattern["ad_unit_id"], "floor_cpm_usd"]
+        median = median.where(~hit, original_floor * pattern["demand_median_vs_floor"])
+        sigma[hit] = pattern["demand_sigma"]
+
+    bids["bid_price_cpm"] = (median * rng.lognormal(0, sigma)).round(4)
     bids["bid_ts"] = req["request_ts"] + pd.to_timedelta(rng.integers(50, 800, size=n), unit="ms")
     bids["floor_cpm_usd"] = req["floor_cpm_usd"]  # helper column for the auction
     return bids
@@ -138,7 +174,14 @@ def derived_ids(auction_ids, prefix):
 
 def simulate_impressions(rng, winners, requests):
     # Not every won auction renders (timeouts, ad blockers, page left early).
-    rendered = winners[rng.random(len(winners)) < config.RENDER_RATE].reset_index(drop=True)
+    render_rate = np.full(len(winners), config.RENDER_RATE)
+
+    # Pattern: one campaign's creative fails to render much more often.
+    pattern = active_pattern("discrepancy_campaign")
+    if pattern:
+        render_rate[(winners["campaign_id"] == pattern["campaign_id"]).to_numpy()] = pattern["render_rate"]
+
+    rendered = winners[rng.random(len(winners)) < render_rate].reset_index(drop=True)
     n = len(rendered)
     req = requests.iloc[rendered["req_idx"]].reset_index(drop=True)
 
@@ -192,7 +235,7 @@ def simulate_conversions(rng, clicks):
 
 def simulate_day(dims, seed, requests_per_day, day_index, day, traffic_weights):
     requests = simulate_requests(rng_for(seed, STEP_REQUESTS, day_index), dims["ad_units"],
-                                 day, traffic_weights, requests_per_day)
+                                 day_index, day, traffic_weights, requests_per_day)
     bids = simulate_bids(rng_for(seed, STEP_BIDS, day_index), dims, day, requests)
     bids, winners = resolve_auctions(bids, day)
     impressions, device_type = simulate_impressions(

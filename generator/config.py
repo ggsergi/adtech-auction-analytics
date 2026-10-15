@@ -62,3 +62,39 @@ CTR_BY_DEVICE = {"desktop": 0.0007, "tablet": 0.0009, "mobile": 0.0012}
 POST_CLICK_CVR = 0.04
 CONVERSION_DELAY_MEAN_HOURS = 6
 CONVERSION_VALUE_MEDIAN_USD = 40
+
+# --- Scenario events (always on) ---
+
+# The publisher raises one ad unit's floor mid-period (day_index 7 = 2026-08-08).
+# This is what reveals the floor-sensitive pattern below: with the pattern on,
+# fill collapses; with it off, fill only drops a little.
+FLOOR_CHANGES = [
+    {"ad_unit_id": "au_017", "from_day_index": 7, "multiplier": 1.5},
+]
+
+# --- Planted patterns (S1.4) ---
+# Each one is a property of the generator, not a real-market finding.
+# Switch one off here ("enabled": False) or per run with --disable-pattern NAME.
+PATTERNS = {
+    # Demand for this ad unit is concentrated just above its original floor,
+    # so a higher floor leaves almost no bids above it.
+    "floor_sensitive_ad_unit": {
+        "enabled": True,
+        "ad_unit_id": "au_017",
+        "demand_median_vs_floor": 1.25,  # median bid = 1.25 x original floor
+        "demand_sigma": 0.15,            # narrow spread (market default is BID_PRICE_SIGMA)
+    },
+    # This DSP bids well above what it needs to win (no bid shading).
+    "overbidding_dsp": {
+        "enabled": True,
+        "dsp_id": "dsp_03",
+        "bid_factor": 1.6,
+    },
+    # This campaign's creative often fails to render (heavy creative / timeouts).
+    # The DSP counts wins, the ad server counts rendered impressions -> discrepancy (S1.5).
+    "discrepancy_campaign": {
+        "enabled": True,
+        "campaign_id": "cmp_024",
+        "render_rate": 0.80,  # vs RENDER_RATE for everyone else
+    },
+}

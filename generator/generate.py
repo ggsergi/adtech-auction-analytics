@@ -5,8 +5,9 @@ Usage (PowerShell, from the repo root, with .venv active):
 
 Output (under data/<scale>/):
     dimensions/<table>.csv
-    raw/<table>/dt=YYYY-MM-DD/part-<generation day>.parquet   (partitioned by event date, UTC)
-    manifest.json   row counts per table and per day, used later to check the load
+    clean/<table>/dt=YYYY-MM-DD/part-<generation day>.parquet   clean universe (ground truth)
+    raw/<table>/dt=YYYY-MM-DD/part-<generation day>.parquet     same data + defects (loaded to BigQuery)
+    manifest.json   row counts per table and day (clean and raw) and rows affected per defect
 """
 
 import argparse
@@ -16,21 +17,11 @@ from collections import defaultdict
 from datetime import timedelta
 from pathlib import Path
 
-import pandas as pd
-
 import config
 from auction import ad_unit_traffic_weights, simulate_day
+from defects import inject_defects
 from dimensions import build_dimensions
-
-# Column whose UTC date decides the partition of each raw table.
-EVENT_TS_COLUMN = {
-    "raw_ad_requests": "request_ts",
-    "raw_bids": "bid_ts",
-    "raw_impressions": "impression_ts",
-    "raw_clicks": "click_ts",
-    "raw_conversions": "conversion_ts",
-    "raw_dsp_reported_delivery": "report_date",  # already a date, not a timestamp
-}
+from storage import write_partitions
 
 
 def write_csv(df, path):
@@ -39,19 +30,9 @@ def write_csv(df, path):
     df.to_csv(path, index=False, lineterminator="\n")
 
 
-def write_partitions(df, table, raw_dir, day, counts):
-    """Write one generated day of a table, split by event date.
-
-    Events can fall on a later date than the day they were generated
-    (e.g. a click just after midnight), so one generated day can touch two partitions.
-    """
-    event = df[EVENT_TS_COLUMN[table]]
-    event_date = event.dt.date if pd.api.types.is_datetime64_any_dtype(event) else event
-    for dt, part in df.groupby(event_date, sort=True):
-        path = raw_dir / table / f"dt={dt}" / f"part-{day:%Y%m%d}.parquet"
-        path.parent.mkdir(parents=True, exist_ok=True)
-        part.to_parquet(path, index=False)
-        counts[table][str(dt)] += len(part)
+def summarise(counts):
+    return {table: {"total": sum(by_day.values()), "by_date": dict(sorted(by_day.items()))}
+            for table, by_day in sorted(counts.items())}
 
 
 def main():
@@ -69,27 +50,32 @@ def main():
 
     scale = config.SCALES[args.scale]
     out_dir = args.out / args.scale
-    raw_dir = out_dir / "raw"
+    clean_dir, raw_dir = out_dir / "clean", out_dir / "raw"
     # Start clean so files from a previous run never mix with this one.
-    if raw_dir.exists():
-        shutil.rmtree(raw_dir)
+    for folder in (clean_dir, raw_dir):
+        if folder.exists():
+            shutil.rmtree(folder)
 
     # 1. Dimensions
     dims = build_dimensions(args.seed, scale["n_days"])
     for name, df in dims.items():
         write_csv(df, out_dir / "dimensions" / f"{name}.csv")
 
-    # 2. Auction flow, one day at a time (keeps memory low at full scale)
+    # 2. Clean auction universe, one day at a time (keeps memory low at full scale)
     weights = ad_unit_traffic_weights(args.seed, dims["ad_units"])
-    counts = defaultdict(lambda: defaultdict(int))
+    clean_counts = defaultdict(lambda: defaultdict(int))
     for day_index in range(scale["n_days"]):
         day = config.START_DATE + timedelta(days=day_index)
         tables = simulate_day(dims, args.seed, scale["requests_per_day"], day_index, day, weights)
         for table, df in tables.items():
-            write_partitions(df, table, raw_dir, day, counts)
+            write_partitions(df, table, clean_dir, day, clean_counts)
         print(f"{day}  requests={len(tables['raw_ad_requests']):,}")
 
-    # 3. Manifest: the ground truth for the load check (S1.8)
+    # 3. Final, separate step: copy the clean universe into raw/ with the defects
+    raw_counts = defaultdict(lambda: defaultdict(int))
+    affected = inject_defects(clean_dir, raw_dir, dims, args.seed, scale["n_days"], raw_counts)
+
+    # 4. Manifest: ground truth for the load check (S1.8) and the defect tests (Sprint 2)
     manifest = {
         "scale": args.scale,
         "seed": args.seed,
@@ -98,15 +84,19 @@ def main():
         "patterns": {name: p["enabled"] for name, p in config.PATTERNS.items()},
         "floor_changes": config.FLOOR_CHANGES,
         "dimensions": {name: len(df) for name, df in dims.items()},
-        "raw": {
-            table: {"total": sum(by_day.values()), "by_date": dict(sorted(by_day.items()))}
-            for table, by_day in counts.items()
-        },
+        "clean": summarise(clean_counts),
+        "raw": summarise(raw_counts),
+        "defects": {name: {"tables": config.DEFECTS[name]["tables"], "rows_affected": int(n)}
+                    for name, n in affected.items()},
     }
     (out_dir / "manifest.json").write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n")
 
-    for table, info in manifest["raw"].items():
-        print(f"{table:<18} {info['total']:>10,} rows")
+    print(f"\n{'table':<26} {'clean':>10} {'raw':>10}")
+    for table in manifest["clean"]:
+        print(f"{table:<26} {manifest['clean'][table]['total']:>10,} {manifest['raw'][table]['total']:>10,}")
+    print("\nrows affected per defect:")
+    for name, info in manifest["defects"].items():
+        print(f"  {name:<28} {info['rows_affected']:>8,}")
     print(f"Written to {out_dir}")
 
 

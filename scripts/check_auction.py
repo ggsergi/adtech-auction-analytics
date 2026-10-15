@@ -1,15 +1,15 @@
 """Sanity checks on the generated raw data: row counts, funnel rates and auction rules.
 
 Usage (from the repo root):
-    python scripts/check_auction.py               # defaults to data/dev/raw
-    python scripts/check_auction.py data/full/raw
+    python scripts/check_auction.py               # defaults to data/dev/clean
+    python scripts/check_auction.py data/dev/raw
 """
 import sys
 from pathlib import Path
 
 import pandas as pd
 
-raw = Path(sys.argv[1]) if len(sys.argv) > 1 else Path("data/dev/raw")
+raw = Path(sys.argv[1]) if len(sys.argv) > 1 else Path("data/dev/clean")
 
 
 def load(table):

@@ -14,7 +14,7 @@ sys.path.insert(0, "generator")
 import config  # noqa: E402  (pattern IDs come from the generator config)
 
 out = Path(sys.argv[1]) if len(sys.argv) > 1 else Path("data/dev")
-raw = out / "raw"
+raw = out / "clean"  # patterns are properties of the clean universe
 manifest = json.loads((out / "manifest.json").read_text())
 print(f"Patterns enabled in this run: {manifest['patterns']}\n")
 

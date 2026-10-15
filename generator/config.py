@@ -102,3 +102,19 @@ PATTERNS = {
         "render_rate": 0.80,  # vs RENDER_RATE for everyone else
     },
 }
+
+# --- Injected defects (S1.6) ---
+# Applied by defects.py to a copy of the clean universe, as the generator's last step.
+# Where each one is, how to detect it and how to fix it: docs/defect_catalog.md.
+DEFECTS = {
+    "duplicate_bids": {"tables": ["raw_bids"], "rate": 0.003},
+    "late_impressions": {"tables": ["raw_impressions"], "rate": 0.01, "max_delay_days": 2},
+    "null_device_type": {"tables": ["raw_ad_requests"], "rate": 0.02},
+    "local_time_publisher": {"tables": ["raw_ad_requests", "raw_impressions"], "publisher_id": "pub_01"},
+    "eur_reporting_dsp": {"tables": ["raw_dsp_reported_delivery"], "dsp_id": EUR_DSP_ID},
+    "clearing_above_winning_bid": {"tables": ["raw_impressions"], "rate": 0.0005},
+    "orphan_impressions": {"tables": ["raw_impressions"], "rate": 0.001},
+    "schema_drift": {"tables": ["raw_impressions"], "date": "2026-08-10",
+                     "rename": {"clearing_price_cpm": "clearing_price"}},
+    "per_impression_pricing": {"tables": ["raw_bids"], "ssp_id": "ssp_03"},
+}

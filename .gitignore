@@ -1,0 +1,25 @@
+# Python
+.venv/
+__pycache__/
+*.pyc
+
+# Generated synthetic data (reproducible from the seed, never committed)
+data/
+
+# dbt
+target/
+dbt_packages/
+logs/
+
+# Credentials and local config
+*.json.key
+*credentials*.json
+service-account*.json
+.env
+profiles.yml
+
+# Editors and OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

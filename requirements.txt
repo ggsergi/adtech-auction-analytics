@@ -1,0 +1,13 @@
+# Python 3.13. Install with: python -m pip install -r requirements.txt
+
+# dbt
+dbt-core==1.12.6
+dbt-bigquery==1.12.1
+
+# Synthetic data generator
+numpy==2.5.4
+pandas==3.0.6
+pyarrow==26.0.0
+
+# Loading and count checks
+google-cloud-bigquery==3.46.1

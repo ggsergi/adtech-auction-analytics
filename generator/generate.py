@@ -3,20 +3,51 @@
 Usage (PowerShell, from the repo root, with .venv active):
     python generator/generate.py --scale dev --seed 42
 
-For now it writes the dimension tables only; the auction flow comes in S1.3.
+Output (under data/<scale>/):
+    dimensions/<table>.csv
+    raw/<table>/dt=YYYY-MM-DD/part-<generation day>.parquet   (partitioned by event date, UTC)
+    manifest.json   row counts per table and per day, used later to check the load
 """
 
 import argparse
+import json
+import shutil
+from collections import defaultdict
+from datetime import timedelta
 from pathlib import Path
 
 import config
+from auction import ad_unit_traffic_weights, simulate_day
 from dimensions import build_dimensions
+
+# Column whose UTC date decides the partition of each raw table.
+EVENT_TS_COLUMN = {
+    "raw_ad_requests": "request_ts",
+    "raw_bids": "bid_ts",
+    "raw_impressions": "impression_ts",
+    "raw_clicks": "click_ts",
+    "raw_conversions": "conversion_ts",
+}
 
 
 def write_csv(df, path):
     # Fixed line endings so files are byte-identical on Windows and Linux.
     path.parent.mkdir(parents=True, exist_ok=True)
     df.to_csv(path, index=False, lineterminator="\n")
+
+
+def write_partitions(df, table, raw_dir, day, counts):
+    """Write one generated day of a table, split by event date.
+
+    Events can fall on a later date than the day they were generated
+    (e.g. a click just after midnight), so one generated day can touch two partitions.
+    """
+    event_date = df[EVENT_TS_COLUMN[table]].dt.date
+    for dt, part in df.groupby(event_date, sort=True):
+        path = raw_dir / table / f"dt={dt}" / f"part-{day:%Y%m%d}.parquet"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        part.to_parquet(path, index=False)
+        counts[table][str(dt)] += len(part)
 
 
 def main():
@@ -26,14 +57,45 @@ def main():
     parser.add_argument("--out", type=Path, default=Path("data"))
     args = parser.parse_args()
 
-    n_days = config.SCALES[args.scale]["n_days"]
+    scale = config.SCALES[args.scale]
     out_dir = args.out / args.scale
+    raw_dir = out_dir / "raw"
+    # Start clean so files from a previous run never mix with this one.
+    if raw_dir.exists():
+        shutil.rmtree(raw_dir)
 
-    dims = build_dimensions(args.seed, n_days)
+    # 1. Dimensions
+    dims = build_dimensions(args.seed, scale["n_days"])
     for name, df in dims.items():
         write_csv(df, out_dir / "dimensions" / f"{name}.csv")
-        print(f"{name:<12} {len(df):>5} rows")
-    print(f"Written to {out_dir / 'dimensions'}")
+
+    # 2. Auction flow, one day at a time (keeps memory low at full scale)
+    weights = ad_unit_traffic_weights(args.seed, len(dims["ad_units"]))
+    counts = defaultdict(lambda: defaultdict(int))
+    for day_index in range(scale["n_days"]):
+        day = config.START_DATE + timedelta(days=day_index)
+        tables = simulate_day(dims, args.seed, scale["requests_per_day"], day_index, day, weights)
+        for table, df in tables.items():
+            write_partitions(df, table, raw_dir, day, counts)
+        print(f"{day}  requests={len(tables['raw_ad_requests']):,}")
+
+    # 3. Manifest: the ground truth for the load check (S1.8)
+    manifest = {
+        "scale": args.scale,
+        "seed": args.seed,
+        "start_date": str(config.START_DATE),
+        "n_days": scale["n_days"],
+        "dimensions": {name: len(df) for name, df in dims.items()},
+        "raw": {
+            table: {"total": sum(by_day.values()), "by_date": dict(sorted(by_day.items()))}
+            for table, by_day in counts.items()
+        },
+    }
+    (out_dir / "manifest.json").write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n")
+
+    for table, info in manifest["raw"].items():
+        print(f"{table:<18} {info['total']:>10,} rows")
+    print(f"Written to {out_dir}")
 
 
 if __name__ == "__main__":

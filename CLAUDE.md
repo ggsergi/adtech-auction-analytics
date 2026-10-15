@@ -12,6 +12,7 @@ dbt + BigQuery portfolio project analysing where revenue is lost in the ad aucti
 
 ## Key commands (PowerShell)
 - `.\.venv\Scripts\Activate.ps1` (Python 3.13, deps pinned in `requirements.txt`)
+- `python generator/generate.py --scale dev --seed 42` (writes to `data/`, git-ignored)
 - `dbt build`, `dbt --version` (dbt Core 1.12, BigQuery adapter)
 - `bq ls --project_id=adtech-auction-analytics` (bq fails in Git Bash; use PowerShell)
 

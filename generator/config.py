@@ -28,6 +28,9 @@ EUR_DSP_ID = "dsp_04"
 
 # --- Auction flow (S1.3). Values and sources are listed in docs/assumptions.md. ---
 
+# Target share of ad requests per device (European web: mostly mobile).
+DEVICE_TRAFFIC_SHARE = {"mobile": 0.55, "desktop": 0.35, "tablet": 0.10}
+
 # Saturday and Sunday get a bit less traffic.
 WEEKEND_TRAFFIC_FACTOR = 0.9
 

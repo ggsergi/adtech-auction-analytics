@@ -12,6 +12,9 @@ import config
 # Step numbers for the random streams (1 = dimensions, see dimensions.py).
 STEP_REQUESTS = 2
 STEP_BIDS = 3
+STEP_IMPRESSIONS = 4
+STEP_CLICKS = 5
+STEP_CONVERSIONS = 6
 
 
 def rng_for(seed, step, day_index=None):
@@ -25,9 +28,17 @@ def make_ids(prefix, day, n):
     return (f"{prefix}_{day:%Y%m%d}_" + numbers).to_numpy()
 
 
-def ad_unit_traffic_weights(seed, n_ad_units):
-    """Share of traffic per ad unit. Fixed for the whole period (some units are much bigger)."""
-    return rng_for(seed, STEP_REQUESTS).dirichlet(np.full(n_ad_units, 2.0))
+def ad_unit_traffic_weights(seed, ad_units):
+    """Share of traffic per ad unit, fixed for the whole period.
+
+    Random sizes per unit (some are much bigger), rescaled so each device
+    gets its target share of total traffic.
+    """
+    raw = rng_for(seed, STEP_REQUESTS).dirichlet(np.full(len(ad_units), 2.0))
+    device = ad_units["device_type"]
+    device_total = pd.Series(raw).groupby(device.to_numpy()).transform("sum").to_numpy()
+    weights = raw / device_total * device.map(config.DEVICE_TRAFFIC_SHARE).to_numpy()
+    return weights / weights.sum()
 
 
 def simulate_requests(rng, ad_units, day, traffic_weights, requests_per_day):
@@ -120,15 +131,81 @@ def resolve_auctions(bids, day):
     return bids, winners.reset_index()
 
 
+def derived_ids(auction_ids, prefix):
+    """impression/click/conversion IDs reuse the auction number: auc_X -> imp_X."""
+    return (prefix + pd.Series(auction_ids).str[3:]).to_numpy()
+
+
+def simulate_impressions(rng, winners, requests):
+    # Not every won auction renders (timeouts, ad blockers, page left early).
+    rendered = winners[rng.random(len(winners)) < config.RENDER_RATE].reset_index(drop=True)
+    n = len(rendered)
+    req = requests.iloc[rendered["req_idx"]].reset_index(drop=True)
+
+    impressions = pd.DataFrame({
+        "impression_id": derived_ids(rendered["auction_id"], "imp"),
+        "auction_id": rendered["auction_id"],
+        "bid_id": rendered["bid_id"],
+        "impression_ts": req["request_ts"] + pd.to_timedelta(rng.integers(100, 1500, size=n), unit="ms"),
+        "publisher_id": req["publisher_id"],
+        "ad_unit_id": req["ad_unit_id"],
+        "ssp_id": rendered["ssp_id"],
+        "dsp_id": rendered["dsp_id"],
+        "campaign_id": rendered["campaign_id"],
+        "clearing_price_cpm": rendered["clearing_price_cpm"],
+        "is_viewable": rng.random(n) < req["device_type"].map(config.VIEWABILITY_BY_DEVICE),
+    })
+    # Device is needed for CTR in the next step but is not an impression column.
+    return impressions, req["device_type"]
+
+
+def simulate_clicks(rng, impressions, device_type):
+    clicked = rng.random(len(impressions)) < device_type.map(config.CTR_BY_DEVICE).to_numpy()
+    imp = impressions[clicked].reset_index(drop=True)
+    # Clicks happen a few seconds after the impression (exponential delay, mean 20 s).
+    delay_ms = rng.exponential(20_000, size=len(imp)).astype("int64")
+    return pd.DataFrame({
+        "click_id": derived_ids(imp["auction_id"], "clk"),
+        "impression_id": imp["impression_id"],
+        "auction_id": imp["auction_id"],
+        "click_ts": imp["impression_ts"] + pd.to_timedelta(delay_ms, unit="ms"),
+        "ad_unit_id": imp["ad_unit_id"],
+        "campaign_id": imp["campaign_id"],
+    })
+
+
+def simulate_conversions(rng, clicks):
+    converted = clicks[rng.random(len(clicks)) < config.POST_CLICK_CVR].reset_index(drop=True)
+    n = len(converted)
+    # Post-click conversions arrive hours later, so some land on the next day.
+    delay_ms = rng.exponential(config.CONVERSION_DELAY_MEAN_HOURS * 3_600_000, size=n).astype("int64")
+    value = rng.lognormal(np.log(config.CONVERSION_VALUE_MEDIAN_USD), 0.8, size=n).round(2)
+    return pd.DataFrame({
+        "conversion_id": derived_ids(converted["auction_id"], "cnv"),
+        "click_id": converted["click_id"],
+        "auction_id": converted["auction_id"],
+        "campaign_id": converted["campaign_id"],
+        "conversion_ts": converted["click_ts"] + pd.to_timedelta(delay_ms, unit="ms"),
+        "conversion_value_usd": value,
+    })
+
+
 def simulate_day(dims, seed, requests_per_day, day_index, day, traffic_weights):
     requests = simulate_requests(rng_for(seed, STEP_REQUESTS, day_index), dims["ad_units"],
                                  day, traffic_weights, requests_per_day)
     bids = simulate_bids(rng_for(seed, STEP_BIDS, day_index), dims, day, requests)
     bids, winners = resolve_auctions(bids, day)
+    impressions, device_type = simulate_impressions(
+        rng_for(seed, STEP_IMPRESSIONS, day_index), winners, requests)
+    clicks = simulate_clicks(rng_for(seed, STEP_CLICKS, day_index), impressions, device_type)
+    conversions = simulate_conversions(rng_for(seed, STEP_CONVERSIONS, day_index), clicks)
 
     bid_columns = ["bid_id", "auction_id", "bid_ts", "ssp_id", "dsp_id",
                    "campaign_id", "bid_price_cpm", "bid_status"]
     return {
         "raw_ad_requests": requests,
         "raw_bids": bids[bid_columns],
+        "raw_impressions": impressions,
+        "raw_clicks": clicks,
+        "raw_conversions": conversions,
     }

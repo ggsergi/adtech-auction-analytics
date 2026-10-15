@@ -70,7 +70,7 @@ def main():
         write_csv(df, out_dir / "dimensions" / f"{name}.csv")
 
     # 2. Auction flow, one day at a time (keeps memory low at full scale)
-    weights = ad_unit_traffic_weights(args.seed, len(dims["ad_units"]))
+    weights = ad_unit_traffic_weights(args.seed, dims["ad_units"])
     counts = defaultdict(lambda: defaultdict(int))
     for day_index in range(scale["n_days"]):
         day = config.START_DATE + timedelta(days=day_index)

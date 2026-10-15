@@ -21,12 +21,15 @@ EVENT_COLUMN = {
 PARTITION_OVERRIDE = "_partition_date"
 
 
-def write_partitions(df, table, root, gen_day, counts, column_renames=None):
+def write_partitions(df, table, root, gen_day, counts, column_renames=None, load_columns=False):
     """Write one generated day of a table, split by partition date.
 
     Events can fall on a later date than the day they were generated
     (e.g. a click just after midnight), so one generated day can touch two partitions.
     column_renames = {"YYYY-MM-DD": {old: new}} renames columns in that partition only.
+    load_columns=True adds dt (the partition date) and loaded_at (simulated delivery
+    time of the daily file: next day 03:00 UTC), because bq load from a local file
+    cannot read them from the folder name.
     Row counts are added to counts[table][date].
     """
     if PARTITION_OVERRIDE in df.columns:
@@ -40,6 +43,9 @@ def write_partitions(df, table, root, gen_day, counts, column_renames=None):
         renames = (column_renames or {}).get(str(dt))
         if renames:
             part = part.rename(columns=renames)
+        if load_columns:
+            loaded_at = pd.Timestamp(dt, tz="UTC") + pd.Timedelta(days=1, hours=3)
+            part = part.assign(dt=dt, loaded_at=loaded_at).astype({"loaded_at": "datetime64[ms, UTC]"})
         path = root / table / f"dt={dt}" / f"part-{gen_day:%Y%m%d}.parquet"
         path.parent.mkdir(parents=True, exist_ok=True)
         part.to_parquet(path, index=False)

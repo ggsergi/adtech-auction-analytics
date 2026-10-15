@@ -141,7 +141,7 @@ def inject_defects(clean_dir, raw_dir, dims, seed, n_days, counts):
 
         for table, df in tables.items():
             renames = {drift["date"]: drift["rename"]} if table == drift_table else None
-            write_partitions(df, table, raw_dir, day, counts, column_renames=renames)
+            write_partitions(df, table, raw_dir, day, counts, column_renames=renames, load_columns=True)
 
     # Schema drift touches every row written to that table on that date.
     affected["schema_drift"] = counts[drift_table][drift["date"]]

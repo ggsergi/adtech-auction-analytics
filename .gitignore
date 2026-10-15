@@ -18,6 +18,9 @@ service-account*.json
 .env
 profiles.yml
 
+# Local project brief (kept out of the public repo)
+adtech-project-brief.md
+
 # Editors and OS
 .vscode/
 .idea/

@@ -55,15 +55,20 @@ t = pd.DataFrame({
 print(f"2) Overbidding DSP {config.PATTERNS['overbidding_dsp']['dsp_id']}:")
 print(t.to_string(), "\n")
 
-# 3. Discrepancy campaign: wins (what the DSP counts) vs rendered impressions (ad server).
+# 3. Discrepancy campaign: DSP-reported impressions vs ad server impressions, per campaign x day.
 campaign = config.PATTERNS["discrepancy_campaign"]["campaign_id"]
-wins = bids[bids.bid_status == "won"].groupby("campaign_id").size()
-imps = imp.groupby("campaign_id").size()
-t = pd.DataFrame({"wins": wins, "impressions": imps}).fillna(0)
-t["render_rate"] = (t.impressions / t.wins).round(3)
-t["gap_vs_ad_server"] = ((t.wins - t.impressions) / t.impressions).round(3)
-others = t.drop(index=campaign)
-print(f"3) Discrepancy campaign {campaign} (DSP counts wins, ad server counts impressions):")
-print(t.loc[[campaign]].to_string())
-print(f"   other campaigns: render_rate {others.render_rate.min():.3f}-{others.render_rate.max():.3f}, "
-      f"gap {others.gap_vs_ad_server.min():.1%}-{others.gap_vs_ad_server.max():.1%}")
+dsp = pd.read_parquet(raw / "raw_dsp_reported_delivery")
+dsp["report_date"] = pd.to_datetime(dsp.report_date).dt.date
+imp_ts = pd.read_parquet(raw / "raw_impressions", columns=["auction_id", "campaign_id"]).merge(
+    req[["auction_id", "request_ts"]], on="auction_id")
+imp_ts["report_date"] = imp_ts.request_ts.dt.date  # same day definition as the DSP report
+ad_server = imp_ts.groupby(["campaign_id", "report_date"]).size().rename("ad_server_impressions")
+t = dsp.merge(ad_server.reset_index(), on=["campaign_id", "report_date"], how="left")
+t["gap"] = (t.reported_impressions - t.ad_server_impressions) / t.ad_server_impressions
+flag = 0.10
+mine, others = t[t.campaign_id == campaign], t[t.campaign_id != campaign]
+print(f"3) Discrepancy campaign {campaign} (DSP report vs ad server, per campaign x day, threshold {flag:.0%}):")
+print(f"   {campaign}: {len(mine)} days, gap {mine.gap.min():.1%} to {mine.gap.max():.1%}, "
+      f"flagged {(mine.gap.abs() > flag).sum()}/{len(mine)}")
+print(f"   others : {len(others)} campaign-days, gap {others.gap.min():.1%} to {others.gap.max():.1%}, "
+      f"flagged {(others.gap.abs() > flag).sum()}/{len(others)}")

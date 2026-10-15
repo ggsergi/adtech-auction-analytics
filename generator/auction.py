@@ -15,6 +15,7 @@ STEP_BIDS = 3
 STEP_IMPRESSIONS = 4
 STEP_CLICKS = 5
 STEP_CONVERSIONS = 6
+STEP_DSP_REPORT = 7
 
 
 def rng_for(seed, step, day_index=None):
@@ -233,6 +234,27 @@ def simulate_conversions(rng, clicks):
     })
 
 
+def simulate_dsp_report(rng, winners, day):
+    """What each DSP reports per campaign and day: wins and spend (clean universe: USD).
+
+    The DSP counts a win as an impression, so campaigns whose ads fail to
+    render show more impressions here than in the ad server.
+    """
+    report = (winners.groupby(["dsp_id", "campaign_id"], sort=True)
+              .agg(wins=("bid_id", "size"), spend=("clearing_price_cpm", "sum"))
+              .reset_index())
+    # Small counting differences between systems (same factor for impressions and spend).
+    noise = 1 + rng.normal(0, config.DSP_REPORT_NOISE_SD, size=len(report))
+    return pd.DataFrame({
+        "report_date": day,
+        "dsp_id": report["dsp_id"],
+        "campaign_id": report["campaign_id"],
+        "reported_impressions": (report["wins"] * noise).round().astype("int64"),
+        "reported_spend": (report["spend"] / 1000 * noise).round(2),
+        "currency": "USD",
+    })
+
+
 def simulate_day(dims, seed, requests_per_day, day_index, day, traffic_weights):
     requests = simulate_requests(rng_for(seed, STEP_REQUESTS, day_index), dims["ad_units"],
                                  day_index, day, traffic_weights, requests_per_day)
@@ -242,6 +264,7 @@ def simulate_day(dims, seed, requests_per_day, day_index, day, traffic_weights):
         rng_for(seed, STEP_IMPRESSIONS, day_index), winners, requests)
     clicks = simulate_clicks(rng_for(seed, STEP_CLICKS, day_index), impressions, device_type)
     conversions = simulate_conversions(rng_for(seed, STEP_CONVERSIONS, day_index), clicks)
+    dsp_report = simulate_dsp_report(rng_for(seed, STEP_DSP_REPORT, day_index), winners, day)
 
     bid_columns = ["bid_id", "auction_id", "bid_ts", "ssp_id", "dsp_id",
                    "campaign_id", "bid_price_cpm", "bid_status"]
@@ -251,4 +274,5 @@ def simulate_day(dims, seed, requests_per_day, day_index, day, traffic_weights):
         "raw_impressions": impressions,
         "raw_clicks": clicks,
         "raw_conversions": conversions,
+        "raw_dsp_reported_delivery": dsp_report,
     }

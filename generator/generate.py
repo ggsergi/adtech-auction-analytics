@@ -16,6 +16,8 @@ from collections import defaultdict
 from datetime import timedelta
 from pathlib import Path
 
+import pandas as pd
+
 import config
 from auction import ad_unit_traffic_weights, simulate_day
 from dimensions import build_dimensions
@@ -27,6 +29,7 @@ EVENT_TS_COLUMN = {
     "raw_impressions": "impression_ts",
     "raw_clicks": "click_ts",
     "raw_conversions": "conversion_ts",
+    "raw_dsp_reported_delivery": "report_date",  # already a date, not a timestamp
 }
 
 
@@ -42,7 +45,8 @@ def write_partitions(df, table, raw_dir, day, counts):
     Events can fall on a later date than the day they were generated
     (e.g. a click just after midnight), so one generated day can touch two partitions.
     """
-    event_date = df[EVENT_TS_COLUMN[table]].dt.date
+    event = df[EVENT_TS_COLUMN[table]]
+    event_date = event.dt.date if pd.api.types.is_datetime64_any_dtype(event) else event
     for dt, part in df.groupby(event_date, sort=True):
         path = raw_dir / table / f"dt={dt}" / f"part-{day:%Y%m%d}.parquet"
         path.parent.mkdir(parents=True, exist_ok=True)

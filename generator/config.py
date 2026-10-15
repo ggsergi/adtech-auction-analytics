@@ -63,6 +63,10 @@ POST_CLICK_CVR = 0.04
 CONVERSION_DELAY_MEAN_HOURS = 6
 CONVERSION_VALUE_MEDIAN_USD = 40
 
+# DSP delivery report: the DSP counts wins (not rendered impressions),
+# with small counting noise (normal, this standard deviation) per campaign x day.
+DSP_REPORT_NOISE_SD = 0.01
+
 # --- Scenario events (always on) ---
 
 # The publisher raises one ad unit's floor mid-period (day_index 7 = 2026-08-08).

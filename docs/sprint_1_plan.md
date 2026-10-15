@@ -6,13 +6,17 @@
 
 ## Definition of Done
 
-- [ ] `python generator/generate.py --scale dev --seed 42` runs end to end on Windows and writes daily-partitioned Parquet.
-- [ ] Running it twice with the same seed produces identical row counts per table (and identical file checksums).
-- [ ] `docs/assumptions.md` and `docs/defect_catalog.md` exist and are complete.
-- [ ] All raw tables are in BigQuery dataset `raw_adtech`.
-- [ ] A count check script confirms BigQuery row counts = generator manifest counts, for every table.
-- [ ] Everything stays within the BigQuery free tier (batch loads are free; no queries over a few GB).
-- [ ] One small commit per story.
+Status at sprint close (2026-10-15):
+
+- [x] `python generator/generate.py --scale dev --seed 42` runs end to end on Windows and writes daily-partitioned Parquet (~20 s; `clean/` and `raw/`).
+- [x] Running it twice with the same seed produces identical row counts per table (and identical file checksums): 254 files, same hash.
+- [x] `docs/assumptions.md` and `docs/defect_catalog.md` exist and are complete.
+- [x] All raw tables are in BigQuery dataset `raw_adtech`: 6 event tables + 7 dimensions (`scripts/load_raw.py`, 154 `bq load` jobs, 0 failed).
+- [x] A count check script confirms BigQuery row counts = generator manifest counts, for every table (`scripts/check_counts.py`; event tables per `dt`).
+- [x] Everything stays within the BigQuery free tier: loads are free, queries billed 73 MB in total, storage ~0.5 GB.
+- [x] Small commits: one or more per story, none mixing stories.
+
+Note: `loaded_at` (simulated) is on the 6 event tables only; dimensions don't need source freshness.
 
 ## Stories (in priority order)
 

@@ -17,10 +17,19 @@ dbt + BigQuery portfolio project analysing where revenue is lost in the ad aucti
 - `dbt build`, `dbt --version` (dbt Core 1.12, BigQuery adapter)
 - bq works in PowerShell only (fails in Git Bash)
 
-## Current sprint
-Sprint 2 — staging and quality. **Immediate priority.** Plan: `docs/sprint_2_plan.md` (exists; stories, DoD and open points). DoD: `stg_*` models and quality tests passing; every defect in `docs/defect_catalog.md` detected or fixed (follow its fix order). Requests and impressions: staging only renames and casts; corrections live in `int_ad_requests_clean` and `int_impressions_clean`.
-- **Responsibilities:** Claude Code writes every Sprint 2 dbt model. Sergi reviews the SQL and, before accepting each model, explains its grain and primary key, inputs, joins and cardinality, transformations, tests and design decisions. Models with a spec (`specs/`) are built only after the spec is approved.
-- **Spec 002** (`int_ad_requests_clean`) is pending: it must be written and approved before implementation.
+## Current priority: Product Analytics Phase B (branch `phase-b/vehicle-marketplace-lab`)
+Used-vehicle marketplace (`pub_06`) for dataset `raw_product_analytics`. Design: `docs/product_analytics_design.md`; requirements: `docs/product_analytics_requirements.md`; tracking plan: `docs/tracking_plan.yml`; anomalies: `docs/product_analytics_anomalies.md`.
+- **Local generator** (`generator_pa/`, imports `generator/auction.py` unchanged):
+  - `python generator_pa/generate_pa.py --scale dev --seed 42` writes `data/pa/dev/{clean,raw}`, `manifest.json` and `sealed/`.
+  - Then run `python generator_pa/validate_pa.py --scale dev`.
+- **Sealed ground truth:**
+  - `data/pa/sealed/` and `data/pa/<scale>/sealed/` hold the real experiment parameters, the planned effects and the realised outcomes.
+  - Never print, quote or load them. They are opened only after Sergi commits a pre-analysis memo.
+  - The repo keeps only `generator_pa/experiment_params.template.json` and `sealed_params.sha256`.
+- **BigQuery:** no write or load to `raw_product_analytics` without Sergi's explicit approval of the write plan (tables, volume, cost, commands).
+- **Roles:** Claude builds data and infrastructure. Sergi writes the Product Analytics dbt models and analyses, with ChatGPT as teacher. Claude does not implement those models; it reviews them only if asked.
 
-## Product Analytics extension
-Design phase (Phase A) approved: `docs/product_analytics_design.md`; requirements in `docs/product_analytics_requirements.md`. **Implementation has not started.** Phases B–F each need explicit approval, and Phase B starts only after Sprint 2 is done. In that world Sergi writes the dbt models and Claude reviews.
+## AdTech Sprint 2 — PAUSED
+Plan: `docs/sprint_2_plan.md`. Nothing implemented; spec 002 pending. Approved decisions not yet applied are listed at the end of the plan ("Approved decisions pending application") and supersede its "Way of working" when Sprint 2 resumes:
+- **Authorship by difficulty:** Sergi writes the simple and intermediate models; Claude implements `int_impressions_clean`, five dimension models, one of `stg_clicks`/`stg_conversions` and prepares S2.1.
+- **Support method:** hints first; after three hints, explain the approach without writing the SQL; the full solution only on explicit request.

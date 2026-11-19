@@ -1,5 +1,7 @@
 # Sprint 2 Plan — Staging and quality
 
+> **Status: PAUSED (2026-11-19).** Product Analytics Phase B (vehicle marketplace generator) takes priority, by Sergi's decision (D1). Nothing below has been implemented. Decisions approved after this plan was last edited, and not yet applied to the stories, are listed in "Approved decisions pending application" at the end. They **supersede** the conflicting parts of this plan (in particular "Way of working") when Sprint 2 resumes.
+
 **Sprint goal:** a dbt project on top of `raw_adtech` with one clean `stg_*` model per source, quality tests passing, and every defect in `docs/defect_catalog.md` either detected by a test or fixed (following the catalog's fix order).
 
 **Exceptions to fixing in staging:**
@@ -211,3 +213,45 @@ Recorded 2026-11-19. None of these topics is being worked on now, and the relate
 **Resolved 2026-11-19:**
 - *Two first-bid tests* (former point 2): spec 001 was amended (REQ-19 to REQ-21). The test lives only in `int_ad_requests_clean`, with severity `warn`.
 - *Defect catalog consistency* (former point 3): the catalog now places the impression fixes in `int_impressions_clean` and the first-bid test in `int_ad_requests_clean` (`warn`), with earlier wording kept as `[was: …]`.
+
+## Approved decisions pending application (recorded 2026-11-19, Sprint 2 paused)
+
+Approved by Sergi in the planning reviews of 2026-11-19, but not yet written into the stories, specs or catalog. Apply them when Sprint 2 resumes, each with a Decision Log entry.
+
+**1. Authorship by difficulty.** This replaces "Claude Code writes every Sprint 2 dbt model".
+
+| Model / task | Author |
+|---|---|
+| S2.1 setup | Hybrid: Claude prepares the configuration; Sergi reviews, understands and explains it |
+| Seeds | Sergi |
+| Dimension staging | Sergi writes 2 (one simple, one with a particularity); Claude writes the other 5; Sergi reviews their consistency |
+| `stg_ad_requests` | Sergi (spec 001; its header "Author of the SQL: Claude Code" must be updated) |
+| `stg_bids` | Sergi, once open point 3 (deduplication and normalisation) is resolved |
+| `stg_impressions` | Sergi, once the naming of the preserved raw columns is defined |
+| `int_ad_requests_clean` | Sergi, after spec 002 is approved |
+| `int_impressions_clean` | Claude implements, after Sergi designs and explains the solution |
+| `stg_clicks` / `stg_conversions` | Sergi writes one; Claude writes the other (Sergi reviews the replicated pattern) |
+| Tests of S2.2 and S2.8 | Sergi |
+
+Every model Claude implements comes with an **independent challenge**, in which Sergi reproduces, modifies or explains its logic.
+
+**2. Support method when Sergi writes SQL.** Questions first, then progressive hints. After three hints without progress, Claude explains the approach and reasoning but does not write the full SQL. The full solution is given only if Sergi asks for it explicitly. Every review is checked against the approved spec: grain, keys, casts, logic, cardinality, tests and performance.
+
+**3. Open questions 1–3:** option (a) in each (freshness thresholds run separately, no packages, one dataset per layer). **Question 4 (#6):** open until the empirical validation of the second-price recomputation.
+
+**4. Detection / verification matrix approved.** It includes a new **#4 detector on the sources in S2.2**, plus three requests:
+- Document exactly what the late-impression monitor measures, so that real delays are not mixed with time-zone or calendar effects.
+- Recount #9 before the DoD.
+- Label the #6 verification test as a regression guard.
+
+**5. Plan structure:**
+- Split into Sprint 2a and Sprint 2b, with a formal checkpoint after 2a. Sprint 2b is not a prerequisite for Product Analytics.
+- Capacity: 3 h per week on the project, plus 3 h per week of SQL and technical preparation outside the project.
+
+**6. Documentation convention:** a brief Decision Log at the end of each modified document, keeping the existing `[was: …]` history.
+
+## Decision Log
+
+| Date | Decision |
+|---|---|
+| 2026-11-19 | Sprint 2 paused in favour of Product Analytics Phase B (D1); approved-but-unapplied decisions recorded above |

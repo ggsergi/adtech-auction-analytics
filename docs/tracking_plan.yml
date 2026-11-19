@@ -1,0 +1,213 @@
+# Tracking plan — vehicle marketplace (pub_06), raw_product_analytics.raw_events
+# Source of truth for event names, grain and properties. Generated data follows it exactly
+# (except the anomalies listed in docs/product_analytics_anomalies.md).
+version: 1
+updated: 2026-11-19
+owner: Product Analytics (Sergi); approved by PM; implemented by Frontend/App (client) and Backend (server)
+
+conventions:
+  event_name: object_action, snake_case, past tense, British spelling (favourite)
+  properties: snake_case; ids end in _id, timestamps in _ts, money ends in its currency (_eur, _usd)
+  arrays: JSON arrays inside `properties` (practise UNNEST / JSON_QUERY_ARRAY)
+  one_event_per_action: >
+    Generic page tracking (page_viewed) and specific business events (e.g. listing_detail_viewed) coexist.
+    Every metric uses exactly one of them; a QA test checks they agree.
+
+# Columns present on every row of raw_events (the envelope)
+envelope:
+  event_id: {type: STRING, required: true, note: "Unique per emitted event; retries repeat it (deduplicate on it)"}
+  event_name: {type: STRING, required: true}
+  event_source: {type: STRING, values: [web, ios, android, server], required: true}
+  event_ts: {type: TIMESTAMP, required: true, note: "Emitter clock. Client clocks can be wrong"}
+  sent_at: {type: TIMESTAMP, required: "client only", note: "Client clock when the batch was sent"}
+  received_at: {type: TIMESTAMP, required: true, note: "Collector clock (trusted)"}
+  anonymous_id: {type: STRING, required: "client events; server events triggered in a session", note: "Device / browser id = experiment unit"}
+  user_id: {type: STRING, required: "when logged in; always on server user events", note: "Null while logged out"}
+  session_id: {type: STRING, required: "client only", note: "Client session (30 min inactivity or app open)"}
+  page_view_id: {type: STRING, required: "client page events", note: "Links product activity to raw_ad_requests"}
+  platform: {type: STRING, values: [web, ios, android]}
+  app_version: {type: STRING, required: "apps only"}
+  device_type: {type: STRING, values: [mobile, desktop, tablet], required: "client only"}
+  os: {type: STRING, required: "client only"}
+  browser: {type: STRING, required: "web only"}
+  country: {type: STRING, note: "Geo-IP country of the client (user geography, not publisher)"}
+  timezone: {type: STRING, note: "Client time zone"}
+  properties: {type: "STRING (JSON)", note: "Event-specific properties below"}
+  dt: {type: DATE, note: "Partition = DATE(received_at). NOT the event date"}
+  loaded_at: {type: TIMESTAMP, note: "Simulated file delivery: dt + 1 day 03:00 UTC"}
+
+timestamp_semantics: >
+  Corrected client time = received_at - (sent_at - event_ts). Server events are trusted at event_ts.
+  Event date must be derived from the corrected time, never from dt (late app batches land in later dt).
+
+events:
+  # ---------------------------------------------------------------- navigation
+  session_started:
+    source: client
+    grain: one row per client session start
+    definition: A new client session begins
+    trigger: First event after 30 min of inactivity, or app open
+    required: [landing_page_type, traffic_source]
+    frequency_60d: "~0.5M"
+  page_viewed:
+    source: client
+    grain: one row per page or screen shown (= page_view_id)
+    definition: A page or screen is rendered
+    trigger: Page render / screen appear
+    required: [page_type]
+    optional: [referrer_page_type]
+    values: {page_type: [home, srp, listing_detail, compare, favourites, messages]}
+    note: Ad slots exist only on home, srp, listing_detail and compare
+  # ---------------------------------------------------------------- discovery
+  search_submitted:
+    source: client
+    grain: one row per search (search_id)
+    definition: User runs a search (query or filters)
+    trigger: Search form or filters submitted
+    required: [search_id, filters_count, sort]
+    optional: [make, model, price_max_eur, km_max, year_min, fuel, transmission, province_id]
+    note: Shares the page_view_id of the results page it produces. Free text is never tracked (no PII)
+  search_results_viewed:
+    source: client
+    grain: one row per results page shown (search_id x page_number)
+    definition: A page of results is rendered
+    trigger: Results rendered (first page and each pagination)
+    required: [search_id, results_count, page_number, sort, result_listing_ids, featured_listing_ids]
+    optional: [experiments]
+    note: result_listing_ids = up to 20 listings in display order (listing impressions, use UNNEST WITH OFFSET)
+    experiment_context: exp_002_srp_filters_sort
+  listing_card_clicked:
+    source: client
+    grain: one row per click on a result card
+    definition: User opens a listing from a results page
+    trigger: Click / tap on a card
+    required: [listing_id, search_id, position, page_number, is_featured]
+    note: position is absolute (page 2 position 1 = 21)
+  # ---------------------------------------------------------------- consideration
+  listing_detail_viewed:
+    source: client
+    grain: one row per listing detail page (LDP) load
+    definition: The listing detail page is shown
+    trigger: LDP render complete
+    required: [listing_id, make, model, segment, price_eur, year, mileage_km, fuel, seller_id, seller_type, source]
+    optional: [search_id, price_badge, experiments]
+    values: {source: [search, home, similar, compare, favourites, external], price_badge: [good, fair, high]}
+    note: price_badge exists only when the EXP-003 badge is shown (what the user sees)
+    experiment_context: [exp_001_ldp_contact_redesign, exp_003_ldp_market_price_badge]
+  favourite_added:
+    source: client
+    grain: one row per heart toggled on
+    required: [listing_id, source_page_type]
+  favourite_removed:
+    source: client
+    grain: one row per heart toggled off
+    required: [listing_id, source_page_type]
+  compare_added:
+    source: client
+    grain: one row per listing added to the comparison (max 4)
+    required: [listing_id]
+  compare_removed:
+    source: client
+    grain: one row per listing removed (the oldest is dropped when a 5th is added)
+    required: [listing_id]
+  comparison_viewed:
+    source: client
+    grain: one row per comparison page shown
+    required: [compare_listing_ids]
+  # ---------------------------------------------------------------- contact funnel (three levels)
+  contact_started:
+    source: client
+    level: intent
+    grain: one row per contact attempt by form or chat (contact_attempt_id)
+    definition: User opens the contact form or chat
+    trigger: Contact CTA tapped
+    required: [listing_id, seller_id, contact_attempt_id, channel, cta_position]
+    values: {channel: [form, chat], cta_position: [inline, sticky]}
+  phone_revealed:
+    source: client
+    level: intent
+    grain: one row per phone number reveal (contact_attempt_id)
+    definition: User reveals the seller's phone number
+    trigger: "Ver teléfono" tapped
+    required: [listing_id, seller_id, contact_attempt_id, channel, cta_position]
+    note: The call itself is not tracked. Counts as contact intent, never as a completed contact
+  contact_submitted:
+    source: server
+    level: completed (primary conversion)
+    grain: one row per lead created (lead_id)
+    definition: The message reaches the seller (lead persisted by the backend)
+    trigger: Message persisted
+    required: [lead_id, listing_id, seller_id, channel, contact_attempt_id, is_first_contact_for_listing]
+    note: Requires an account; anonymous users sign up or log in first (user_signed_up / user_logged_in)
+  seller_response_received:
+    source: server
+    level: confirmed
+    grain: one row per lead with a first seller reply
+    definition: The seller answers the lead for the first time
+    required: [lead_id, listing_id, seller_id, response_time_s]
+    note: Right-censored at the end of the window (replies after 2026-09-30 are not in the data)
+  # ---------------------------------------------------------------- accounts (identity links)
+  user_signed_up:
+    source: server
+    grain: one row per account created
+    required: [signup_method]
+    note: Carries anonymous_id when created in a session (identity link)
+  user_logged_in:
+    source: server
+    grain: one row per login
+    required: [login_method]
+    note: Carries anonymous_id + user_id (identity link)
+  # ---------------------------------------------------------------- supply (sellers)
+  listing_created:
+    source: server
+    grain: one row per listing published in the window
+    required: [listing_id, seller_id, make, model, year, mileage_km, price_eur, fuel, province_id, photos_count]
+    note: Dealer listings come from a stock feed (user_id null); private ones carry the seller's user_id
+  listing_updated:
+    source: server
+    grain: one row per price change
+    required: [listing_id, seller_id, changed_fields, old_price_eur, new_price_eur]
+  listing_sold:
+    source: server
+    grain: one row per listing marked as sold
+    required: [listing_id, seller_id]
+  listing_expired:
+    source: server
+    grain: one row per private listing that reached its lifetime without renewal
+    required: [listing_id, seller_id]
+  listing_removed:
+    source: server
+    grain: one row per listing withdrawn by its seller
+    required: [listing_id, seller_id]
+  promotion_purchased:
+    source: server
+    grain: one row per pay-per-use promotion bought
+    required: [promotion_id, listing_id, seller_id, product, price_eur]
+    note: Dealer-plan featured slots are in raw_listing_promotions only (no purchase event)
+  # ---------------------------------------------------------------- experimentation
+  experiment_viewed:
+    source: client
+    grain: one row per unit x experiment x session (first render of the tested surface in the session)
+    required: [experiment_id, variant_id]
+    note: QA signal only. The analysis population is raw_experiment_assignments (server), not this event
+
+reconstruction:
+  sessions: session_id (client) or rebuilt with a 30-minute inactivity rule on corrected time per anonymous_id
+  page_views: page_viewed (page_view_id); specific events share the page_view_id of their page
+  searches: search_id across search_submitted, search_results_viewed (pages) and listing_card_clicked
+  listing_views: listing_detail_viewed (listing_id, page_view_id)
+  favourites_state: last favourite_added / favourite_removed per person and listing
+  comparisons: compare_added / compare_removed state; comparison_viewed arrays
+  contacts: contact_attempt_id links intent to completion; lead_id links completion to seller response
+  identity: anonymous_id -> user_id from client events with user_id, user_signed_up and user_logged_in
+  ads: page_view_id -> raw_ad_requests (one row per requested ad slot)
+
+qa_checks:
+  - event_id unique after deduplication (retries share it)
+  - same anonymous_id + event_name + listing_id within 2 s = double firing
+  - required properties not null by event and app_version
+  - event_ts vs received_at within [-5 min, +72 h]
+  - event_name in this plan (accepted values)
+  - count(listing_detail_viewed) = count(page_viewed where page_type = listing_detail), by day and platform
+  - contact_submitted without a contact_started in the session (expected when client events are lost)
+  - share of raw_ad_requests whose page_view_id has no page_viewed (consent / blockers)

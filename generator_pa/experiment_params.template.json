@@ -1,0 +1,16 @@
+{
+  "_note": "Template only. Placeholder values (1.0 = no effect). The real values are sealed in data/pa/sealed/experiment_params.json and must not be read before the pre-analysis memo is committed.",
+  "exp001": {
+    "cta_contact_mult": {"desktop": 1.0, "mobile": 1.0, "tablet": 1.0},
+    "cta_submit_mult": 1.0
+  },
+  "exp002": {
+    "card_click_mult": 1.0
+  },
+  "exp003": {
+    "badge_contact_mult": {"good": 1.0, "fair": 1.0, "high": 1.0}
+  },
+  "interaction": {
+    "contact_mult": 1.0
+  }
+}

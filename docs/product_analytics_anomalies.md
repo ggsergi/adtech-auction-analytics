@@ -84,6 +84,32 @@ From `data/pa/dev/manifest.json` (2026-11-19). Each count was re-detected indepe
 | Q07 | Listing mileage / price typos | 427 listings | — (business rules; IDs in the sealed truth) |
 | Q08 | Dealer reposts | 548 listings | Fingerprint: 548 found, 0 false positives, 0 missed |
 | Q09 | Missing exposure events | 13,842 | `experiment_viewed`: 619,969 clean vs 558,888 raw (incl. Q01 copies) |
-| Q10 | Consent rejected (client events removed) | 423,922 events | Ad requests whose page view has no client events |
+| Q10 | Consent rejected (client events removed) | 423,922 client events (generation count) | 11,233 devices; 234,729 ad requests without a page view (see "Q10 in three grains") |
 
 Clean vs raw `raw_events`: 6,412,668 vs 6,005,504 rows (−423,922 Q10 − 13,842 Q09 + 28,940 Q01 + 1,660 Q02).
+
+## Q10 in three grains
+
+Consent rejection removes every client analytics event of a device, while the ad server keeps logging its ad requests. The same fact therefore appears with three different counts, which must not be confused:
+
+| Grain | Count (dev) | Observable in `raw`? | How it is obtained |
+|---|---|---|---|
+| **Client events removed** | **423,922** | **No.** The rows do not exist in `raw`; this is the generation count (manifest), reproducible only by comparing `clean` with `raw` | Generator counter; equals the clean client events of the affected devices |
+| **Devices** | **11,233** (8.0% of anonymous IDs) | **Indirectly** | Devices that appear in `raw_ad_requests` (or in server events) but have no client event at all in `raw_events` |
+| **Ad requests without a page view** | **234,729** (6.8% of requests; 123,113 page views) | **Yes** | Ad requests whose `page_view_id` has no `page_viewed` in `raw_events` (no `dt` filter: late events, Q03, live in later partitions) |
+| Ad revenue without session attribution | 186.97 USD (6.1%) | Yes | Impressions of those ad requests |
+
+**Checked on this generation:**
+- Both directions agree: every ad request without a page view belongs to a device with no client events, and every ad request of such a device has no page view.
+- No other anomaly removes `page_viewed`, so there are no false positives.
+
+The post-load validation V4′ checks all of these grains at once.
+
+**Real-data caution.** In real data, a device with no client events does **not** prove consent rejection by itself. The same signature can come from:
+- Ad blockers or tracking prevention that block the analytics SDK but not the ad call.
+- SDK outages or failed releases.
+- Bots that request ads without running the analytics tag.
+- Server-to-server or cached traffic.
+- Missing `page_view_id` propagation to the ad server.
+
+To attribute the gap to consent, cross-check with the consent-management platform logs (consent state per device) before naming the cause. Here the attribution is exact only because the generator injects nothing else that removes page views.
